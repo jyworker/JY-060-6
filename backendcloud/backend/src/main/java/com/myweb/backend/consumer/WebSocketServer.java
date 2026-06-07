@@ -11,6 +11,8 @@ import com.myweb.backend.mapper.SkinMapper;
 import com.myweb.backend.mapper.UserMapper;
 import com.myweb.backend.pojo.Skin;
 import com.myweb.backend.pojo.User;
+import com.myweb.backend.service.cheat.CheatDetectionService;
+import com.myweb.backend.service.prohibit.ProhibitService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
@@ -21,6 +23,7 @@ import javax.websocket.*;
 import javax.websocket.server.PathParam;
 import javax.websocket.server.ServerEndpoint;
 import java.io.IOException;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -52,6 +55,18 @@ public class WebSocketServer {
     @Autowired
     public void setSkinMapper(SkinMapper skinMapper) {
         WebSocketServer.skinMapper = skinMapper;
+    }
+
+    private static CheatDetectionService cheatDetectionService;
+    @Autowired
+    public void setCheatDetectionService(CheatDetectionService cheatDetectionService) {
+        WebSocketServer.cheatDetectionService = cheatDetectionService;
+    }
+
+    private static ProhibitService prohibitService;
+    @Autowired
+    public void setProhibitService(ProhibitService prohibitService) {
+        WebSocketServer.prohibitService = prohibitService;
     }
 
     private final static String addPlayerUrl = "http://127.0.0.1:4001/player/add/";
@@ -189,8 +204,24 @@ public class WebSocketServer {
     }
 
     private void set_show_fireball(JSONObject data) {
+        Integer userId = Integer.parseInt(data.getString("userid"));
+        if (prohibitService.isUserBanned(userId)) {
+            sendCheatWarning(userId, "您已被封禁，无法进行游戏操作");
+            return;
+        }
+
+        Integer gameId = data.getInteger("gameId");
+        Long attackTime = System.currentTimeMillis();
+
+        boolean attackValid = cheatDetectionService.checkAttackFrequency(userId, attackTime, gameId);
+        if (!attackValid) {
+            prohibitService.addUserViolationNum(userId);
+            sendCheatWarning(userId, "检测到攻击频率异常");
+            return;
+        }
+
         JSONObject resp = new JSONObject();
-        User a = userMapper.selectById(Integer.parseInt(data.getString("userid")));
+        User a = userMapper.selectById(userId);
         User b = userMapper.selectById(Integer.parseInt(data.getString("opponent_userid")));
         resp.put("event","set_show_fireball");
         resp.put("opponent_userid", a.getId());
@@ -216,25 +247,57 @@ public class WebSocketServer {
     }
 
     private void set_x_y(JSONObject data) {
+        Integer userId = Integer.parseInt(data.getString("userid"));
+        if (prohibitService.isUserBanned(userId)) {
+            sendCheatWarning(userId, "您已被封禁，无法进行游戏操作");
+            return;
+        }
+
+        Double x = Double.parseDouble(data.getString("x"));
+        Double y = Double.parseDouble(data.getString("y"));
+        Integer gameId = data.getInteger("gameId");
+
+        boolean positionValid = cheatDetectionService.checkPositionBounds(userId, x, y, gameId);
+
+        if (!positionValid) {
+            prohibitService.addUserViolationNum(userId);
+            sendCheatWarning(userId, "检测到坐标越界异常");
+        }
+
         JSONObject resp = new JSONObject();
-        User a = userMapper.selectById(Integer.parseInt(data.getString("userid")));
+        User a = userMapper.selectById(userId);
         User b = userMapper.selectById(Integer.parseInt(data.getString("opponent_userid")));
         resp.put("event", "set_x_y");
         resp.put("opponent_userid", a.getId());
         resp.put("x", data.getString("x"));
         resp.put("y", data.getString("y"));
-        //System.out.println(data.toJSONString());
         users.get(b.getId()).sendMessage(resp.toJSONString());
     }
 
     private void setDirection(JSONObject data) {
+        Integer userId = Integer.parseInt(data.getString("userid"));
+        if (prohibitService.isUserBanned(userId)) {
+            sendCheatWarning(userId, "您已被封禁，无法进行游戏操作");
+            return;
+        }
+
+        Double speed = data.getDouble("speed");
+        Integer gameId = data.getInteger("gameId");
+
+        if (speed != null) {
+            boolean speedValid = cheatDetectionService.checkMoveSpeed(userId, speed, gameId);
+            if (!speedValid) {
+                prohibitService.addUserViolationNum(userId);
+                sendCheatWarning(userId, "检测到移动速度异常");
+            }
+        }
+
         JSONObject resp = new JSONObject();
-        User a = userMapper.selectById(Integer.parseInt(data.getString("userid")));
+        User a = userMapper.selectById(userId);
         User b = userMapper.selectById(Integer.parseInt(data.getString("opponent_userid")));
         resp.put("event", "set_direction");
         resp.put("opponent_userid", a.getId());
         resp.put("direction", data.getString("direction"));
-        //System.out.println(data.toJSONString());
         users.get(b.getId()).sendMessage(resp.toJSONString());
     }
     private void sent_to_message(JSONObject data) {
@@ -263,6 +326,15 @@ public class WebSocketServer {
             } catch (IOException e) {
                 e.printStackTrace();
             }
+        }
+    }
+
+    private void sendCheatWarning(Integer userId, String message) {
+        if (users.containsKey(userId)) {
+            JSONObject resp = new JSONObject();
+            resp.put("event", "cheat_warning");
+            resp.put("message", message);
+            users.get(userId).sendMessage(resp.toJSONString());
         }
     }
 

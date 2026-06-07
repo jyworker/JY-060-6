@@ -30,4 +30,15 @@ public class GameParameter {
     private String enemyDamageNormal;
     private String enemyDamageHard;
     private String enemySpeedHard;
+    private String maxMoveSpeed;
+    private String maxAttackFrequency;
+    private String maxPositionX;
+    private String maxPositionY;
+    private String minPositionX;
+    private String minPositionY;
+    private String speedViolationThreshold;
+    private String attackViolationThreshold;
+    private String positionViolationThreshold;
+    private String tempBanMinutes;
+    private String permanentBanThreshold;
 }
